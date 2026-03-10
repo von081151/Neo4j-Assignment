@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Neo4j Graph Viewer</title>
+    <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            display: flex;
+            height: 100vh;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            background-color: #121212; 
+            color: #e0e0e0; 
+        }
+
+        #graph {
+            flex: 3;
+            background-color: #121212; 
+        }
+
+        #panel {
+            flex: 1;
+            padding: 25px;
+            background: #1e1e1e; 
+            border-left: 1px solid #333; 
+            box-shadow: -2px 0 10px rgba(0,0,0,0.5); 
+            overflow-y: auto;
+        }
+
+        h2, h3 { 
+            color: #ffffff; 
+            margin-top: 0; 
+        }
+
+        h3 {
+            margin-top: 20px;
+            margin-bottom: 10px;
+            font-size: 16px;
+            border-bottom: 1px solid #333;
+            padding-bottom: 5px;
+        }
+        
+        .detail-item { 
+            margin-bottom: 10px; 
+            font-size: 14px; 
+            color: #cccccc; 
+        }
+        
+        b { 
+            color: #ffffff; 
+        }
+
+        /* Styles for the relationship list */
+        ul.rel-list {
+            list-style-type: none;
+            padding-left: 0;
+            margin: 0;
+        }
+
+        ul.rel-list li {
+            background: #2a2a2a;
+            margin-bottom: 8px;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 13px;
+            border-left: 3px solid #66b3ff;
+        }
+
+        .rel-dir {
+            font-size: 11px;
+            color: #888;
+            text-transform: uppercase;
+            margin-right: 5px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div id="graph"></div>
+
+<div id="panel">
+    <h2>Node Details</h2>
+    <div id="info">Click a node to view properties</div>
+</div>
+
+<script>
+async function loadGraph() {
+    try {
+        const res = await fetch("/graph/all");
+        const data = await res.json();
+        
+        console.log("GRAPH DATA RECEIVED:", data);
+
+        const nodes = new vis.DataSet();
+        const edges = new vis.DataSet();
+
+        // 1. Map Nodes
+        data.nodes.forEach(n => {
+            nodes.add({
+                id: n.id,
+                label: n.label,
+                group: n.type, 
+                title: `ID: ${n.id}` 
+            });
+        });
+
+        // 2. Map Edges
+        if (data.edges) {
+            data.edges.forEach(e => {
+                edges.add({
+                    from: String(e.from), 
+                    to: String(e.to),     
+                    label: e.label || "", 
+                    arrows: {
+                        to: { enabled: true, scaleFactor: 0.5 }
+                    },
+                    color: { color: '#777777', highlight: '#66b3ff' },
+                    font: { align: 'top', size: 12, color: '#cccccc', strokeWidth: 2, strokeColor: '#121212' }
+                });
+            });
+        }
+
+        const container = document.getElementById("graph");
+
+        // 3. Network Configuration
+        const options = {
+            nodes: {
+                shape: "dot",
+                size: 20,
+                font: { size: 14, color: '#ffffff', strokeWidth: 2, strokeColor: '#121212' },
+                borderWidth: 2,
+                shadow: true
+            },
+            edges: {
+                width: 2,
+                smooth: {
+                    type: "continuous", 
+                    forceDirection: "none"
+                }
+            },
+            physics: {
+                enabled: true,
+                solver: "forceAtlas2Based", 
+                forceAtlas2Based: {
+                    gravitationalConstant: -50,
+                    centralGravity: 0.01,
+                    springLength: 100,
+                    springConstant: 0.08
+                },
+                stabilization: { iterations: 150 }
+            },
+            interaction: {
+                hover: true,
+                navigationButtons: true,
+                keyboard: true
+            }
+        };
+
+        const network = new vis.Network(container, { nodes, edges }, options);
+
+        // 4. Click Interaction (Updated to show relations)
+        network.on("click", function(params) {
+            if (params.nodes.length > 0) {
+                const id = params.nodes[0];
+                const node = data.nodes.find(n => n.id === id);
+                
+                // Build properties HTML
+                let html = `
+                    <div class="detail-item"><b>Name:</b> ${node.label}</div>
+                    <div class="detail-item"><b>Type:</b> ${node.type}</div>
+                    <div class="detail-item"><b>ID:</b> ${node.id}</div>
+                `;
+
+                // Build relationships HTML
+                if (data.edges) {
+                    // Find all edges connected to this node
+                    const connectedEdges = data.edges.filter(e => String(e.from) === String(id) || String(e.to) === String(id));
+                    
+                    html += `<h3>Relationships (${connectedEdges.length})</h3>`;
+                    
+                    if (connectedEdges.length > 0) {
+                        html += `<ul class="rel-list">`;
+                        connectedEdges.forEach(e => {
+                            const isOutgoing = String(e.from) === String(id);
+                            const otherNodeId = isOutgoing ? e.to : e.from;
+                            
+                            // Find the label of the connected node
+                            const otherNode = data.nodes.find(n => String(n.id) === String(otherNodeId));
+                            const otherNodeLabel = otherNode ? otherNode.label : `Node ${otherNodeId}`;
+                            const relLabel = e.label || "RELATED_TO";
+
+                            if (isOutgoing) {
+                                html += `<li><span class="rel-dir">OUT</span> <b>${relLabel}</b> &rarr; ${otherNodeLabel}</li>`;
+                            } else {
+                                html += `<li><span class="rel-dir">IN</span> ${otherNodeLabel} &rarr; <b>${relLabel}</b></li>`;
+                            }
+                        });
+                        html += `</ul>`;
+                    } else {
+                        html += `<div class="detail-item" style="color:#888;">No connections.</div>`;
+                    }
+                }
+                
+                document.getElementById("info").innerHTML = html;
+            } else {
+                document.getElementById("info").innerHTML = "Click a node to view properties and relationships";
+            }
+        });
+
+    } catch (error) {
+        console.error("Error loading graph:", error);
+        document.getElementById("info").innerHTML = "<b>Error:</b> Could not load graph data.";
+    }
+}
+
+loadGraph();
+</script>
+
+</body>
+</html>
